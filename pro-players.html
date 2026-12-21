@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Control De Players</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Nunito:wght@600;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./pro-players.css" />
+</head>
+<body>
+  <main class="app">
+    <nav class="app-nav" aria-label="Secciones del panel">
+      <a href="./bomba.html">Control de panes</a>
+      <a href="./pro-players.html" aria-current="page">Players</a>
+    </nav>
+    <header class="page-header">
+      <p class="eyebrow">WIDGET DE PRUEBA</p>
+      <h1>Control De Players</h1>
+      <p>Agrega los pro players que te tocaron y el héroe que usa cada uno.</p>
+    </header>
+
+    <div class="workspace">
+      <section class="panel" aria-labelledby="formTitle">
+        <h2 id="formTitle">Agregar player</h2>
+        <form id="playerForm">
+          <label for="playerName">player</label>
+          <input id="playerName" name="playerName" type="text" maxlength="60" autocomplete="off" required />
+
+          <label for="heroName">Héroe</label>
+          <input id="heroName" name="heroName" type="text" maxlength="60" autocomplete="off" required />
+
+          <button id="addPlayerButton" type="submit">Agregar a la lista</button>
+        </form>
+        <p id="saveStatus" class="save-status" role="status" aria-live="polite" hidden></p>
+
+        <div class="list-heading">
+          <h2>Lista de players</h2>
+          <span id="playerCount" class="count">0</span>
+        </div>
+        <ul id="playerList" class="player-list"></ul>
+        <p id="emptyList" class="empty-state">Todavía no agregas ningún rival.</p>
+      </section>
+
+      <section class="preview" aria-labelledby="previewTitle">
+        <p class="eyebrow">VISTA PREVIA</p>
+        <h2 id="previewTitle">LISTA DE PLAYERS</h2>
+        <p id="widgetStatus" class="widget-status" role="status" aria-live="polite" hidden></p>
+        <div id="previewTable" class="preview-table" hidden>
+          <div class="preview-columns" aria-hidden="true">
+            <span>NOMBRE</span>
+            <span>HÉROE</span>
+          </div>
+          <ul id="previewList" class="preview-list"></ul>
+        </div>
+        <p id="emptyPreview" class="empty-preview">Los players aparecerán aquí.</p>
+      </section>
+    </div>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./supabase-config.js"></script>
+  <script src="./pro-players.js"></script>
+</body>
+</html>
