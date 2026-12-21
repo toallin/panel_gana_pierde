@@ -36,6 +36,7 @@
     color: #fff; font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; }
   .direct-side-control button[data-side="gana"].active { border-color: #4ade80; color: #4ade80; background: #173324; }
   .direct-side-control button[data-side="pierde"].active { border-color: #f87171; color: #f87171; background: #351c20; }
+  .direct-side-control button[data-side="ambos"].active { border-color: #fbbf24; color: #fbbf24; background: #3a2a08; }
 
   .lbl { display: block; margin: 16px 0 6px; font-size: 14px; font-weight: 800; color: #a5a8e8; }
   .field {
@@ -64,6 +65,11 @@
   }
   #saveBtn:hover { background: #e11d48; }
   .hint { margin-top: 18px; font-size: 12px; color: #6b7280; }
+  .access-message { max-width: 640px; margin: 10vh auto; color: #fbbf24; font-size: 14px; text-align: center; overflow-wrap: anywhere; }
+  .access-message[hidden] { display: none; }
+  body.view-widget #accessMessage { display: none; }
+  .account-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; color: #9ca3af; font-size: 12px; }
+  .logout-btn { padding: 7px 10px; border: 1px solid #4b5563; border-radius: 8px; background: #171b20; color: #fff; font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; }
   .obs-preview { margin-top: 22px; padding: 16px; border: 1px solid #2a3038; border-radius: 14px; background: #111318; }
   .obs-preview h2 { margin-bottom: 6px; font-size: 16px; font-weight: 800; color: #a5a8e8; }
   .obs-preview p { margin-bottom: 12px; font-size: 12px; color: #9ca3af; }
@@ -164,7 +170,13 @@
 <body class="view-panel">
 
 <!-- ================= PANEL DE CONTROL ================= -->
-<main id="panel">
+<p class="access-message" id="accessMessage" role="status" aria-live="polite">Verificando acceso…</p>
+<main id="panel" hidden>
+  <div class="account-bar">
+    <span id="loginIdentity"></span>
+    <span id="accountMessage" role="status" aria-live="polite"></span>
+    <button class="logout-btn" id="logoutBtn" type="button">Cerrar sesión</button>
+  </div>
   <div class="tabs" id="tabs"></div>
 
   <label class="lbl" for="titulo">Título</label>
@@ -178,12 +190,13 @@
     <button type="button" data-e="cerrar">Cerrar</button>
   </div>
   <div class="direct-side-control" id="directSideControl" hidden>
-    <span>Marcar en OBS sin cerrar ambos lados:</span>
+    <span>Mostrar en OBS:</span>
     <button type="button" data-side="gana">DIRECTO AL GANA</button>
     <button type="button" data-side="pierde">DIRECTO AL PIERDE</button>
+    <button type="button" data-side="ambos">ABIERTO AMBOS LADOS</button>
   </div>
   <div class="row">
-    <div>
+    <div id="panesControl">
       <label class="lbl" for="panes">Panes para parchar</label>
       <input id="panes" class="field" type="text" inputmode="numeric" autocomplete="off" />
     </div>
@@ -246,8 +259,20 @@
   </div>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="./supabase-config.js"></script>
 <script>
-  const KEY = "chuntala_markets_v1";
+  const supabaseConfig = window.supabaseConfig || {};
+  const supabaseConfigured = window.supabase &&
+    supabaseConfig.url &&
+    supabaseConfig.url.startsWith("https://") &&
+    !supabaseConfig.url.includes("TU-PROYECTO") &&
+    supabaseConfig.publicKey &&
+    !supabaseConfig.publicKey.includes("PEGA_AQUI");
+  const supabaseClient = supabaseConfigured
+    ? window.supabase.createClient(supabaseConfig.url, supabaseConfig.publicKey)
+    : null;
+
   const ESTADOS = {
     ambos:  { short: "AMBOS", label: "ABIERTO AMBOS LADOS", accent: "#fbbf24", det: (n) => n + " panes en GANA o PIERDE para parchar" },
     gana:   { short: "GANA", label: "ABIERTO AL GANA",  accent: "#4ade80", det: (n) => n + " panes en GANA para parchar" },
@@ -266,18 +291,70 @@
   const isWidget = params.get("view") === "widget";
   document.body.className = isWidget ? "view-widget" : "view-panel";
 
-  const bc = ("BroadcastChannel" in window) ? new BroadcastChannel("chuntala_widget") : null;
-
-  function load() {
-    try {
-      const d = JSON.parse(localStorage.getItem(KEY));
-      if (Array.isArray(d) && d.length === DEFAULTS.length) return d;
-    } catch (e) {}
-    return JSON.parse(JSON.stringify(DEFAULTS));
+  function copyMarkets(markets) {
+    return JSON.parse(JSON.stringify(markets));
   }
-  function persist(list) {
-    try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) {}
-    if (bc) bc.postMessage("update");
+  function validateMarkets(markets) {
+    if (!Array.isArray(markets) || markets.length !== DEFAULTS.length) {
+      throw new Error("El estado compartido no contiene los cuatro mercados esperados.");
+    }
+    return markets;
+  }
+  let sharedMarkets = copyMarkets(DEFAULTS);
+
+  async function fetchSharedMarkets() {
+    if (!supabaseClient) throw new Error("Falta la configuración de Supabase.");
+    const { data, error } = await supabaseClient
+      .from("panel_estado")
+      .select("estado")
+      .eq("id", 1)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error("No se encontró la fila id=1 en panel_estado.");
+    sharedMarkets = copyMarkets(validateMarkets(data.estado));
+    return copyMarkets(sharedMarkets);
+  }
+  async function persist(markets) {
+    const nextMarkets = copyMarkets(validateMarkets(markets));
+    const { data, error } = await supabaseClient
+      .from("panel_estado")
+      .update({ estado: nextMarkets })
+      .eq("id", 1)
+      .select("id")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error("No se actualizó el estado compartido. Verifica la fila y los permisos RLS.");
+    sharedMarkets = nextMarkets;
+  }
+  function subscribeToSharedMarkets(onChange, onError) {
+    return supabaseClient
+      .channel("panel-estado-compartido")
+      .on("postgres_changes", {
+        event: "UPDATE",
+        schema: "public",
+        table: "panel_estado",
+        filter: "id=eq.1"
+      }, (payload) => {
+        try {
+          sharedMarkets = copyMarkets(validateMarkets(payload.new.estado));
+          onChange(copyMarkets(sharedMarkets));
+        } catch (error) {
+          onError(error);
+        }
+      })
+      .subscribe(async (status, error) => {
+        if (error) {
+          onError(error);
+        } else if (status === "SUBSCRIBED") {
+          try {
+            onChange(await fetchSharedMarkets());
+          } catch (fetchError) {
+            onError(fetchError);
+          }
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          onError(new Error("No se pudo iniciar la actualización en tiempo real de Supabase."));
+        }
+      });
   }
   function info(m) {
     const e = ESTADOS[m.estado] || ESTADOS.cerrar;
@@ -292,9 +369,74 @@
 
   /* ---------------- PANEL ---------------- */
   if (!isWidget) {
-    let draft = load();
+    const panelEl = document.getElementById("panel");
+    const accessMessage = document.getElementById("accessMessage");
+    const loginIdentity = document.getElementById("loginIdentity");
+    const accountMessage = document.getElementById("accountMessage");
+    const logoutBtn = document.getElementById("logoutBtn");
+    let draft = copyMarkets(DEFAULTS);
+    let committedMarkets = copyMarkets(DEFAULTS);
     let current = 0;
     const dirty = new Set();
+
+    if (!supabaseClient) {
+      accessMessage.textContent = "Configura el Project URL y la clave publishable/anon en supabase-config.js.";
+    } else {
+      supabaseClient.auth.onAuthStateChange((_event, session) => {
+        if (!session) {
+          window.location.replace("./index.html");
+          return;
+        }
+        loginIdentity.textContent = session.user.email || "";
+      });
+
+      logoutBtn.addEventListener("click", async () => {
+        accountMessage.textContent = "Cerrando sesión…";
+        try {
+          const { error } = await supabaseClient.auth.signOut();
+          if (error) {
+            accountMessage.textContent = "No se pudo cerrar sesión: " + error.message;
+            return;
+          }
+          window.location.replace("./index.html");
+        } catch (error) {
+          accountMessage.textContent = "Error al cerrar sesión: " + error.message;
+        }
+      });
+
+      (async () => {
+        accessMessage.hidden = false;
+        accessMessage.textContent = "Verificando acceso…";
+        try {
+          const { data, error } = await supabaseClient.auth.getSession();
+          if (error) {
+            accessMessage.textContent = "No se pudo verificar el acceso: " + error.message;
+            return;
+          }
+          if (!data.session) {
+            window.location.replace("./index.html");
+            return;
+          }
+          loginIdentity.textContent = data.session.user.email || "";
+          committedMarkets = await fetchSharedMarkets();
+          draft = copyMarkets(committedMarkets);
+          render();
+          accessMessage.hidden = true;
+          panelEl.hidden = false;
+          subscribeToSharedMarkets((markets) => {
+            committedMarkets = markets;
+            if (!dirty.has(current)) {
+              draft = copyMarkets(markets);
+              render();
+            }
+          }, (error) => {
+            accountMessage.textContent = "Error de actualización en tiempo real: " + error.message;
+          });
+        } catch (error) {
+          accessMessage.textContent = "No se pudo cargar el estado compartido: " + error.message;
+        }
+      })();
+    }
 
     const tabsEl = document.getElementById("tabs");
     const tituloEl = document.getElementById("titulo");
@@ -305,6 +447,7 @@
     const estadoBtns = document.querySelectorAll("#estados button");
     const directSideControl = document.getElementById("directSideControl");
     const directSideBtns = directSideControl.querySelectorAll("button");
+    const panesControl = document.getElementById("panesControl");
 
     draft.forEach((m, i) => {
       const b = document.createElement("button");
@@ -318,7 +461,7 @@
       const side = m.directSide === "pierde" ? "PIERDE" : "GANA";
       previewEl.dataset.directSide = side.toLowerCase();
       const detail = m.estado === "ambos" ? "" : '<div class="det" style="color:' + i.accent + '">' + esc(i.detail) + '</div>';
-      const direct = m.estado === "ambos" ? '<div class="preview-direct"><span>DIRECTO AL ' + side + ':</span><strong>' +
+      const direct = m.estado === "ambos" && m.directSide !== "ambos" ? '<div class="preview-direct"><span>DIRECTO AL ' + side + ':</span><strong>' +
         esc(i.n) + ' PANES</strong></div>' : '';
       previewEl.style.background = "linear-gradient(135deg," + hexToRgba(i.accent, .28) + "," + hexToRgba(i.accent, .1) + ")";
       previewEl.style.borderColor = hexToRgba(i.accent, .6);
@@ -327,9 +470,10 @@
     }
     function renderDirectSideControl() {
       const m = draft[current];
-      const side = m.directSide === "pierde" ? "pierde" : "gana";
+      const side = ["gana", "pierde", "ambos"].includes(m.directSide) ? m.directSide : "gana";
       directSideControl.hidden = m.estado !== "ambos";
       directSideBtns.forEach((b) => b.classList.toggle("active", b.dataset.side === side));
+      panesControl.hidden = m.estado === "ambos" && side === "ambos";
     }
     function renderState() {
       const d = dirty.has(current);
@@ -345,33 +489,56 @@
     }
     function touch() { dirty.add(current); renderPreview(); renderState(); }
 
+    async function saveMarkets(nextMarkets) {
+      stateEl.textContent = "Guardando…";
+      stateEl.style.color = "#fbbf24";
+      try {
+        await persist(nextMarkets);
+        committedMarkets = copyMarkets(nextMarkets);
+        return true;
+      } catch (error) {
+        stateEl.textContent = "Error al guardar: " + error.message;
+        stateEl.style.color = "#f87171";
+        return false;
+      }
+    }
+
     tituloEl.addEventListener("input", () => { draft[current].titulo = tituloEl.value; touch(); });
     panesEl.addEventListener("input", () => { draft[current].panes = panesEl.value; touch(); });
     showEl.addEventListener("change", () => { draft[current].show = showEl.checked; touch(); });
-    estadoBtns.forEach((b) => b.addEventListener("click", () => {
+    estadoBtns.forEach((b) => b.addEventListener("click", async () => {
       const alreadyDirty = dirty.has(current);
       draft[current].estado = b.dataset.e;
-      const saved = load();
+      const saved = copyMarkets(committedMarkets);
       saved[current].estado = draft[current].estado;
-      persist(saved);
-      if (!alreadyDirty) dirty.delete(current);
       render();
+      if (await saveMarkets(saved)) {
+        if (!alreadyDirty) dirty.delete(current);
+        renderState();
+      } else {
+        dirty.add(current);
+      }
     }));
-    directSideBtns.forEach((b) => b.addEventListener("click", () => {
+    directSideBtns.forEach((b) => b.addEventListener("click", async () => {
       const alreadyDirty = dirty.has(current);
       draft[current].directSide = b.dataset.side;
-      const saved = load();
+      const saved = copyMarkets(committedMarkets);
       saved[current].directSide = draft[current].directSide;
-      persist(saved);
-      if (!alreadyDirty) dirty.delete(current);
       renderDirectSideControl(); renderPreview(); renderState();
+      if (await saveMarkets(saved)) {
+        if (!alreadyDirty) dirty.delete(current);
+        renderState();
+      } else {
+        dirty.add(current);
+      }
     }));
-    document.getElementById("saveBtn").addEventListener("click", () => {
-      const saved = load();
-      saved[current] = JSON.parse(JSON.stringify(draft[current]));
-      persist(saved);
-      dirty.delete(current);
-      renderState();
+    document.getElementById("saveBtn").addEventListener("click", async () => {
+      const saved = copyMarkets(committedMarkets);
+      saved[current] = copyMarkets(draft[current]);
+      if (await saveMarkets(saved)) {
+        dirty.delete(current);
+        renderState();
+      }
     });
 
     render();
@@ -398,7 +565,7 @@
 
     let last = "";
     function renderWidget() {
-      const list = load();
+      const list = sharedMarkets;
       const sig = JSON.stringify(list);
       if (sig === last) return;
       last = sig;
@@ -414,11 +581,11 @@
         c.style.setProperty("--c", i.accent);
         c.style.setProperty("--g", hexToRgba(i.accent, .4));
         const statusText = m.estado === "ambos" ? "ABIERTO AMBOS LADOS" : i.short;
-        const directSide = m.directSide === "pierde" ? "PIERDE" : "GANA";
+        const directSide = m.directSide === "pierde" ? "PIERDE" : m.directSide === "ambos" ? "AMBOS" : "GANA";
         c.dataset.directSide = directSide.toLowerCase();
         const directCopy = m.estado === "gana" ? esc(i.n) + " AL GANA DIRECTO" :
           m.estado === "pierde" ? esc(i.n) + " A PIERDE DIRECTO" : "";
-        const directBox = m.estado === "ambos" ? '<div class="direct-box"><span>DIRECTO AL ' + directSide +
+        const directBox = m.estado === "ambos" && m.directSide !== "ambos" ? '<div class="direct-box"><span>DIRECTO AL ' + directSide +
           ':</span><span class="direct-value"><b>' + esc(i.n) + '</b><span>PANES</span></span></div>' : "";
         c.innerHTML = '<h3>' + esc(m.titulo) + '</h3><div class="line"><span class="big">' + statusText + '</span>' +
           (i.showAmt ? '<span class="amt"><i>S/</i><b>' + esc(i.n) + '</b></span>' : '') + '</div>' +
@@ -437,10 +604,23 @@
         widget.dataset.face = first.estado;
       }
     }
-    renderWidget();
-    window.addEventListener("storage", renderWidget);
-    if (bc) bc.onmessage = renderWidget;
-    setInterval(renderWidget, 1000);
+    if (!supabaseClient) {
+      widget.dataset.hidden = "1";
+      console.error("Configura Supabase para cargar el estado compartido del widget.");
+    } else {
+      (async () => {
+        try {
+          await fetchSharedMarkets();
+          renderWidget();
+          subscribeToSharedMarkets(renderWidget, (error) => {
+            console.error("Error de actualización en tiempo real:", error);
+          });
+        } catch (error) {
+          widget.dataset.hidden = "1";
+          console.error("No se pudo cargar el estado compartido:", error);
+        }
+      })();
+    }
   }
 </script>
 </body>
