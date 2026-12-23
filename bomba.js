@@ -166,10 +166,10 @@ const supabaseConfig = window.supabaseConfig || {};
           panelEl.hidden = false;
           subscribeToSharedMarkets((markets) => {
             committedMarkets = markets;
-            if (!dirty.has(current)) {
-              draft = copyMarkets(markets);
-              render();
-            }
+            markets.forEach((market, index) => {
+              if (!dirty.has(index)) draft[index] = copyMarkets([market])[0];
+            });
+            render();
           }, (error) => {
             accountMessage.textContent = "Error de actualización en tiempo real: " + error.message;
           });
@@ -259,48 +259,23 @@ const supabaseConfig = window.supabaseConfig || {};
     tituloEl.addEventListener("input", () => { draft[current].titulo = tituloEl.value; touch(); });
     panesEl.addEventListener("input", () => { draft[current].panes = panesEl.value; touch(); });
     showEl.addEventListener("change", () => { draft[current].show = showEl.checked; touch(); });
-    estadoBtns.forEach((b) => b.addEventListener("click", async () => {
-      const alreadyDirty = dirty.has(current);
+    estadoBtns.forEach((b) => b.addEventListener("click", () => {
       draft[current].estado = b.dataset.e;
       if (b.dataset.e === "pagando" && !["gana", "pierde"].includes(draft[current].paymentSide)) {
         draft[current].paymentSide = "gana";
       }
-      const saved = copyMarkets(committedMarkets);
-      saved[current].estado = draft[current].estado;
-      if (b.dataset.e === "pagando") saved[current].paymentSide = draft[current].paymentSide;
       render();
-      if (await saveMarkets(saved)) {
-        if (!alreadyDirty) dirty.delete(current);
-        renderState();
-      } else {
-        dirty.add(current);
-      }
+      touch();
     }));
-    directSideBtns.forEach((b) => b.addEventListener("click", async () => {
-      const alreadyDirty = dirty.has(current);
+    directSideBtns.forEach((b) => b.addEventListener("click", () => {
       draft[current].directSide = b.dataset.side;
-      const saved = copyMarkets(committedMarkets);
-      saved[current].directSide = draft[current].directSide;
-      renderDirectSideControl(); renderPreview(); renderState();
-      if (await saveMarkets(saved)) {
-        if (!alreadyDirty) dirty.delete(current);
-        renderState();
-      } else {
-        dirty.add(current);
-      }
+      renderDirectSideControl();
+      touch();
     }));
-    payingSideBtns.forEach((b) => b.addEventListener("click", async () => {
-      const alreadyDirty = dirty.has(current);
+    payingSideBtns.forEach((b) => b.addEventListener("click", () => {
       draft[current].paymentSide = b.dataset.side;
-      const saved = copyMarkets(committedMarkets);
-      saved[current].paymentSide = draft[current].paymentSide;
-      renderPayingSideControl(); renderPreview(); renderState();
-      if (await saveMarkets(saved)) {
-        if (!alreadyDirty) dirty.delete(current);
-        renderState();
-      } else {
-        dirty.add(current);
-      }
+      renderPayingSideControl();
+      touch();
     }));
     document.getElementById("saveBtn").addEventListener("click", async () => {
       const saved = copyMarkets(committedMarkets);
@@ -319,6 +294,8 @@ const supabaseConfig = window.supabaseConfig || {};
     const widget = document.getElementById("widget");
     const cardsEl = document.getElementById("cards");
     const bubblesBox = document.getElementById("bubbles");
+    let mascotState;
+    let mascotStaleTimer;
 
     function makeBubble() {
       const b = document.createElement("span");
@@ -341,6 +318,18 @@ const supabaseConfig = window.supabaseConfig || {};
       last = sig;
 
       const visibles = list.filter((m) => m.show);
+      const first = visibles[0];
+      const nextMascotState = first ? first.estado : null;
+      if (nextMascotState !== mascotState) {
+        mascotState = nextMascotState;
+        window.clearTimeout(mascotStaleTimer);
+        widget.dataset.mascotStale = "0";
+        if (nextMascotState !== null) {
+          mascotStaleTimer = window.setTimeout(() => {
+            if (mascotState === nextMascotState) widget.dataset.mascotStale = "1";
+          }, 8 * 60 * 1000);
+        }
+      }
       widget.dataset.hidden = visibles.length ? "0" : "1";
       cardsEl.innerHTML = "";
       visibles.forEach((m) => {
@@ -364,14 +353,11 @@ const supabaseConfig = window.supabaseConfig || {};
       });
 
       if (visibles.length) {
-        const first = visibles[0];
         const e = ESTADOS[first.estado] || ESTADOS.cerrar;
         widget.style.setProperty("--accent", e.accent);
         widget.style.setProperty("--glow", hexToRgba(e.accent, .35));
-        // En RECALC. y CERRAR solo se ve el texto, sin fantasma
-        const hideMascot = first.estado === "recalc" || first.estado === "cerrar";
-        widget.dataset.mascot = hideMascot ? "off" : "on";
-        widget.dataset.face = first.estado === "pagando" ? "ambos" : first.estado;
+        widget.dataset.mascot = "on";
+        widget.dataset.face = ["gana", "pierde"].includes(first.estado) ? first.estado : "ambos";
       }
     }
     if (!supabaseClient) {

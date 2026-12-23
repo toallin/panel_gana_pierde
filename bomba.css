@@ -110,8 +110,41 @@
   @keyframes hop { 0%,100% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(-14px) rotate(3deg); } }
   .widget[data-face="pierde"] .mascot { animation: sad 2.6s ease-in-out infinite; filter: drop-shadow(0 0 18px rgba(248,113,113,.5)) drop-shadow(0 6px 12px rgba(0,0,0,.55)); }
   @keyframes sad { 0%,100% { transform: translateY(2px) rotate(-5deg); } 50% { transform: translateY(5px) rotate(-1deg); } }
+  .widget[data-mascot-stale="1"] .mascot {
+    bottom: 0;
+    animation: wilt 2.4s ease-in-out infinite;
+    filter: drop-shadow(0 0 16px rgba(74,222,128,.7)) drop-shadow(0 6px 12px rgba(0,0,0,.55));
+  }
+  .widget[data-mascot-stale="1"] .mascot > svg { width: 78%; height: 78%; transform: rotate(78deg) translateY(24px); transform-origin: 50% 70%; }
+  .widget[data-mascot-stale="1"] .mascot > svg > path { fill: #638c22; stroke: #30420f; }
+  @keyframes wilt { 0%,100% { transform: translateY(2px) rotate(8deg); } 50% { transform: translateY(5px) rotate(12deg); } }
+  .fly { display: none; position: absolute; width: 15px; height: 20px; border-radius: 50%; background: #171a16; }
+  .fly::before, .fly::after { content: ""; position: absolute; top: 0; width: 11px; height: 7px; border-radius: 50%; background: rgba(226,232,240,.85); }
+  .fly::before { left: -7px; transform: rotate(-35deg); }
+  .fly::after { right: -7px; transform: rotate(35deg); }
+  .widget[data-mascot-stale="1"] .fly { display: block; animation: buzz 2.8s ease-in-out infinite; }
+  .fly-one { top: 12%; left: 36%; }
+  .fly-two { top: 29%; left: 12%; }
+  .fly-three { top: 48%; left: 47%; transform: scale(1.2); }
+  .fly-four { top: 65%; left: 23%; }
+  .fly-five { top: 24%; right: 12%; transform: scale(.85); }
+  .fly-six { top: 55%; right: 7%; transform: scale(1.1); }
+  .widget[data-mascot-stale="1"] .fly-two { animation-delay: -.4s; animation-duration: 3.2s; }
+  .widget[data-mascot-stale="1"] .fly-three { animation-delay: -.8s; animation-duration: 2.5s; }
+  .widget[data-mascot-stale="1"] .fly-four { animation-delay: -1.2s; animation-duration: 3.4s; }
+  .widget[data-mascot-stale="1"] .fly-five { animation-delay: -1.6s; animation-duration: 2.6s; }
+  .widget[data-mascot-stale="1"] .fly-six { animation-delay: -2s; animation-duration: 3.6s; }
+  @keyframes buzz {
+    0% { transform: translate(0,0) rotate(-15deg); }
+    25% { transform: translate(58px,-34px) rotate(25deg); }
+    50% { transform: translate(14px,48px) rotate(-30deg); }
+    75% { transform: translate(-42px,-8px) rotate(35deg); }
+    100% { transform: translate(0,0) rotate(-15deg); }
+  }
   .face > g { display: none; }
   .widget[data-face="gana"] .f-gana, .widget[data-face="pierde"] .f-pierde, .widget[data-face="ambos"] .f-ambos { display: block; }
+  .widget[data-mascot-stale="1"] .face > g { display: none; }
+  .widget[data-mascot-stale="1"] .f-muerto { display: block; }
   .tear { animation: tear 1.6s ease-in infinite; }
   @keyframes tear { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(14px); opacity: 0; } }
 
@@ -177,4 +210,4 @@
     .card .direct-box { font-size: 30px; }
     .card .direct-value b { font-size: 48px; }
   }
-  @media (prefers-reduced-motion: reduce) { .bubble, .mascot, .tear { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) { .bubble, .mascot, .tear, .fly { animation: none !important; } }
