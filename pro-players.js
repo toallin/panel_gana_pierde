@@ -1,253 +1,175 @@
-const STATE_TABLE = "pro_players_state";
-const STATE_ROW_ID = 1;
-const supabaseConfig = window.supabaseConfig || {};
-const supabaseConfigured = window.supabase &&
-  supabaseConfig.url &&
-  supabaseConfig.url.startsWith("https://") &&
-  !supabaseConfig.url.includes("TU-PROYECTO") &&
-  supabaseConfig.publicKey &&
-  !supabaseConfig.publicKey.includes("PEGA_AQUI");
-const supabaseClient = supabaseConfigured
-  ? window.supabase.createClient(supabaseConfig.url, supabaseConfig.publicKey)
-  : null;
-const isWidgetView = new URLSearchParams(location.search).get("view") === "widget";
+const isWidget = new URLSearchParams(location.search).get("view") === "widget";
+document.body.classList.toggle("widget-view", isWidget);
 
-document.body.classList.toggle("widget-view", isWidgetView);
+const $ = (id) => document.getElementById(id);
+const stage = $("stage");
+const statusText = $("status");
+const layer = isWidget ? document.body.appendChild(document.createElement("div")) : $("tags");
+if (isWidget) layer.id = "overlay";
 
-const playerForm = document.getElementById("playerForm");
-const playerNameInput = document.getElementById("playerName");
-const heroNameInput = document.getElementById("heroName");
-const addPlayerButton = document.getElementById("addPlayerButton");
-const saveStatus = document.getElementById("saveStatus");
-const widgetStatus = document.getElementById("widgetStatus");
-const playerList = document.getElementById("playerList");
-const previewTable = document.getElementById("previewTable");
-const previewList = document.getElementById("previewList");
-const emptyList = document.getElementById("emptyList");
-const emptyPreview = document.getElementById("emptyPreview");
-const playerCount = document.getElementById("playerCount");
+// Todo se guarda en medidas de una pantalla de 1920 x 1080
+const defaultX = (i) => Math.round(i < 5 ? 857.5 - (5 - i) * 62 + 31 : 1062.5 + (i - 5) * 62 + 31);
+const slots = Array.from({ length: 10 }, (_, i) => ({ player: "", x: defaultX(i), y: 40 }));
+let size = 13;
+let width = 60;
+let dirty = false;
 
-let players = [];
-let stateReady = false;
-let isSaving = false;
+const scale = () => (isWidget ? window.innerWidth : stage.clientWidth) / 1920;
 
-function setStatus(message, isError) {
-  saveStatus.textContent = isError ? message : "";
-  saveStatus.hidden = !isError;
-  saveStatus.dataset.error = isError ? "true" : "false";
-  widgetStatus.textContent = isError ? message : "";
-  widgetStatus.hidden = !isWidgetView || !isError;
-}
+const inputs = slots.map((slot, i) => {
+  const input = document.createElement("input");
+  input.type = "text";
+  input.maxLength = 60;
+  input.autocomplete = "off";
+  input.placeholder = "Héroe " + (i % 5 + 1);
+  input.setAttribute("aria-label", (i < 5 ? "Izquierda, " : "Derecha, ") + input.placeholder);
+  input.disabled = true;
+  input.addEventListener("input", () => { slot.player = input.value; changed(); });
+  $(i < 5 ? "left" : "right").appendChild(input);
+  return input;
+});
 
-function validatePlayers(value) {
-  if (!Array.isArray(value) || value.some((item) =>
-    !item ||
-    typeof item.player !== "string" ||
-    !item.player.trim() ||
-    typeof item.hero !== "string" ||
-    !item.hero.trim()
-  )) {
-    throw new Error("La lista guardada en Supabase no tiene el formato esperado.");
-  }
-  return value.map((item) => ({ player: item.player.trim(), hero: item.hero.trim() }));
-}
-
-async function fetchPlayers() {
-  const { data, error } = await supabaseClient
-    .from(STATE_TABLE)
-    .select("players")
-    .eq("id", STATE_ROW_ID)
-    .maybeSingle();
-  if (error) throw error;
-  if (!data) throw new Error("No existe la fila id=1 en pro_players_state. Ejecuta el SQL de configuración.");
-  return validatePlayers(data.players);
-}
-
-async function persistPlayers(nextPlayers) {
-  const normalized = validatePlayers(nextPlayers);
-  const { data, error } = await supabaseClient
-    .from(STATE_TABLE)
-    .update({ players: normalized })
-    .eq("id", STATE_ROW_ID)
-    .select("id")
-    .maybeSingle();
-  if (error) throw error;
-  if (!data) throw new Error("Supabase no actualizó la lista. Verifica la fila id=1 y las políticas RLS.");
-}
-
-function makePlayerContent(player) {
-  const content = document.createElement("div");
-  content.className = "player-details";
-
-  const label = document.createElement("span");
-  label.className = "player-label";
-  label.textContent = "PRO PLAYER";
-
-  const name = document.createElement("span");
-  name.className = "player-name";
-  name.textContent = player.player;
-
-  const hero = document.createElement("p");
-  hero.className = "hero-name";
-  hero.textContent = "Héroe: " + player.hero;
-  content.append(label, name, hero);
-  return content;
-}
-
-function setEditorEnabled(enabled) {
-  playerNameInput.disabled = !enabled;
-  heroNameInput.disabled = !enabled;
-  addPlayerButton.disabled = !enabled;
-  playerList.querySelectorAll(".remove-button").forEach((button) => {
-    button.disabled = !enabled;
+const tags = slots.map((slot, i) => {
+  const tag = document.createElement("div");
+  tag.className = "tag";
+  layer.appendChild(tag);
+  if (isWidget) return tag;
+  tag.tabIndex = 0;
+  let start = null;
+  tag.addEventListener("pointerdown", (e) => {
+    start = { px: e.clientX, py: e.clientY, x: slot.x, y: slot.y };
+    tag.setPointerCapture(e.pointerId);
+    tag.focus();
   });
+  tag.addEventListener("pointermove", (e) => {
+    if (start) move(slot, start.x + (e.clientX - start.px) / scale(), start.y + (e.clientY - start.py) / scale());
+  });
+  tag.addEventListener("pointerup", () => { start = null; });
+  tag.addEventListener("pointercancel", () => { start = null; });
+  tag.addEventListener("keydown", (e) => {
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    move(slot, slot.x + step[0], slot.y + step[1]);
+  });
+  return tag;
+});
+
+function move(slot, x, y) {
+  slot.x = Math.round(Math.min(1920, Math.max(0, x)));
+  slot.y = Math.round(Math.min(200, Math.max(0, y)));
+  changed();
+}
+
+function changed() {
+  dirty = true;
+  statusText.textContent = "Cambios sin guardar.";
+  render();
 }
 
 function render() {
-  playerList.replaceChildren();
-  previewList.replaceChildren();
-  playerCount.textContent = String(players.length);
-  emptyList.hidden = players.length > 0;
-  emptyPreview.hidden = players.length > 0;
-  previewTable.hidden = players.length === 0;
-
-  players.forEach((player, index) => {
-    const row = document.createElement("li");
-    row.className = "player-row";
-    row.appendChild(makePlayerContent(player));
-
-    const removeButton = document.createElement("button");
-    removeButton.className = "remove-button";
-    removeButton.type = "button";
-    removeButton.dataset.removeIndex = String(index);
-    removeButton.textContent = "Quitar";
-    removeButton.setAttribute("aria-label", "Quitar a " + player.player);
-    removeButton.disabled = !stateReady || isSaving;
-    row.appendChild(removeButton);
-    playerList.appendChild(row);
-
-    const previewRow = document.createElement("li");
-    previewRow.className = "preview-row";
-    const previewPlayer = document.createElement("span");
-    previewPlayer.className = "preview-player";
-    previewPlayer.textContent = player.player;
-    const previewHero = document.createElement("span");
-    previewHero.className = "preview-hero";
-    previewHero.textContent = player.hero;
-    previewRow.append(previewPlayer, previewHero);
-    previewList.appendChild(previewRow);
+  const k = scale();
+  slots.forEach((slot, i) => {
+    const tag = tags[i];
+    tag.textContent = slot.player || (isWidget ? "" : String(i + 1));
+    tag.hidden = isWidget && !slot.player;
+    tag.classList.toggle("empty", !slot.player);
+    Object.assign(tag.style, { left: slot.x * k + "px", top: slot.y * k + "px", width: width * k + "px", fontSize: size * k + "px" });
   });
 }
 
-async function savePlayers(nextPlayers) {
-  if (!stateReady || isSaving) return false;
-  isSaving = true;
-  setEditorEnabled(false);
-  setStatus("Guardando en Supabase…", false);
+function apply(list) {
+  const items = Array.isArray(list) ? list : [];
+  slots.forEach((slot, i) => {
+    const item = items.find((it) => it && Number(it.hero) === i + 1) || {};
+    slot.player = String(item.player || "");
+    slot.x = Number.isFinite(item.x) ? item.x : defaultX(i);
+    slot.y = Number.isFinite(item.y) ? item.y : 40;
+    inputs[i].value = slot.player;
+  });
+  const first = items[0] || {};
+  size = Number.isFinite(first.size) ? first.size : 13;
+  width = Number.isFinite(first.width) ? first.width : 60;
+  if (!isWidget) { $("size").value = size; $("width").value = width; }
+  render();
+}
 
+function setEnabled(enabled) {
+  [...inputs, $("save"), $("clear"), $("reset")].forEach((el) => { el.disabled = !enabled; });
+}
+
+const config = window.supabaseConfig || {};
+const client = window.supabase && config.url && config.publicKey
+  ? window.supabase.createClient(config.url, config.publicKey)
+  : null;
+
+async function load() {
+  const { data, error } = await client.from("pro_players_state").select("players").eq("id", 1).single();
+  if (error) throw error;
+  if (!dirty) apply(data.players);
+}
+
+async function save() {
+  setEnabled(false);
+  statusText.textContent = "Guardando…";
+  const list = slots.map((s, i) => ({ player: s.player.trim(), hero: String(i + 1), x: s.x, y: s.y, size, width }));
   try {
-    await persistPlayers(nextPlayers);
-    players = validatePlayers(nextPlayers);
-    render();
-    setStatus("Guardado en Supabase.", false);
-    return true;
+    const { error } = await client.from("pro_players_state").update({ players: list }).eq("id", 1).select("id").single();
+    if (error) throw error;
+    dirty = false;
+    statusText.textContent = "Guardado. OBS se actualiza solo.";
   } catch (error) {
-    setStatus("No se pudo guardar en Supabase: " + error.message, true);
-    return false;
+    statusText.textContent = "No se pudo guardar: " + error.message;
   } finally {
-    isSaving = false;
-    setEditorEnabled(stateReady && !isWidgetView);
+    setEnabled(true);
   }
 }
 
-function subscribeToPlayers() {
-  supabaseClient
-    .channel("pro-players-state")
-    .on("postgres_changes", {
-      event: "UPDATE",
-      schema: "public",
-      table: STATE_TABLE,
-      filter: "id=eq." + STATE_ROW_ID
-    }, (payload) => {
-      try {
-        const nextPlayers = validatePlayers(payload.new.players);
-        if (isSaving) return;
-        players = nextPlayers;
-        render();
-        setStatus("Lista sincronizada con Supabase.", false);
-      } catch (error) {
-        setStatus("No se pudo leer la actualización: " + error.message, true);
-      }
-    })
-    .subscribe(async (status, error) => {
-      if (error || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        setStatus("La lista cargó, pero falló la actualización en tiempo real de Supabase.", true);
-      } else if (status === "SUBSCRIBED") {
-        try {
-          const nextPlayers = await fetchPlayers();
-          if (!isSaving) {
-            players = nextPlayers;
-            render();
-          }
-        } catch (fetchError) {
-          setStatus("No se pudo actualizar la lista: " + fetchError.message, true);
-        }
-      }
-    });
-}
+$("save").addEventListener("click", save);
+$("clear").addEventListener("click", () => {
+  slots.forEach((slot, i) => { slot.player = ""; inputs[i].value = ""; });
+  changed();
+});
+$("reset").addEventListener("click", () => {
+  slots.forEach((slot, i) => { slot.x = defaultX(i); slot.y = 40; });
+  changed();
+});
+$("size").addEventListener("input", (e) => { size = Number(e.target.value); changed(); });
+$("width").addEventListener("input", (e) => { width = Number(e.target.value); changed(); });
+$("file").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  $("bg").src = URL.createObjectURL(file);
+  $("bg").hidden = false;
+});
+window.addEventListener("resize", render);
 
-async function initialize() {
-  setEditorEnabled(false);
-  if (!supabaseClient) {
-    setStatus("Configura Supabase en supabase-config.js.", true);
+async function start() {
+  render();
+  if (!client) {
+    statusText.textContent = "No se pudo conectar. Revisa internet y supabase-config.js.";
     return;
   }
-
   try {
-    if (!isWidgetView) {
-      const { data, error } = await supabaseClient.auth.getSession();
+    if (!isWidget) {
+      const { data, error } = await client.auth.getSession();
       if (error) throw error;
       if (!data.session) {
-        setStatus("Inicia sesión en el panel de Bomba para editar esta lista.", true);
+        statusText.textContent = "Inicia sesión en index.html para editar.";
         return;
       }
     }
-
-    players = await fetchPlayers();
-    stateReady = true;
-    render();
-    setEditorEnabled(!isWidgetView);
-    setStatus("Sincronizado con Supabase.", false);
-    subscribeToPlayers();
+    await load();
+    setEnabled(!isWidget);
+    statusText.textContent = "Listo.";
+    client.channel("pro-players-state")
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "pro_players_state", filter: "id=eq.1" },
+        (payload) => { if (!dirty) apply(payload.new.players); })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") load().catch((e) => { statusText.textContent = e.message; });
+      });
   } catch (error) {
-    setStatus("No se pudo cargar la lista de Supabase: " + error.message, true);
+    statusText.textContent = "No se pudo cargar: " + error.message;
   }
 }
-
-playerForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const player = playerNameInput.value.trim();
-  const hero = heroNameInput.value.trim();
-  if (!player || !hero) {
-    setStatus("Escribe el nombre del player y su héroe.", true);
-    return;
-  }
-
-  if (await savePlayers(players.concat({ player, hero }))) {
-    playerForm.reset();
-    playerNameInput.focus();
-  }
-});
-
-playerList.addEventListener("click", async (event) => {
-  const target = event.target;
-  if (!(target instanceof Element)) return;
-  const button = target.closest("button[data-remove-index]");
-  if (!button || !stateReady || isSaving) return;
-
-  const index = Number(button.dataset.removeIndex);
-  if (!Number.isInteger(index) || index < 0 || index >= players.length) return;
-  await savePlayers(players.filter((_, playerIndex) => playerIndex !== index));
-});
-
-initialize();
+start();
